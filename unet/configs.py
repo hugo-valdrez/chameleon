@@ -6,8 +6,35 @@
  - https://www.youtube.com/watch?v=oLvmLJkmXuc
 """
 
+import torch
 import torch.nn as nn
 import os
+
+
+class DiceLoss(nn.Module):
+    def __init__(self, smooth: float = 1e-8):
+        super().__init__()
+        self.smooth = smooth
+
+    def forward(self, logits, targets):
+        probs = torch.sigmoid(logits)
+        probs = probs.reshape(probs.shape[0], -1)
+        targets = targets.reshape(targets.shape[0], -1)
+
+        intersection = (probs * targets).sum(dim=1)
+        denominator = probs.sum(dim=1) + targets.sum(dim=1)
+        dice_score = (2 * intersection + self.smooth) / (denominator + self.smooth)
+        return 1 - dice_score.mean()
+
+
+class BCEDiceLoss(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.bce = nn.BCEWithLogitsLoss()
+        self.dice = DiceLoss()
+
+    def forward(self, logits, targets):
+        return self.bce(logits, targets) + self.dice(logits, targets)
 
 # Model Configuration
 IN_CHANNELS: int = 3
@@ -18,10 +45,8 @@ LEARNING_RATE = 1e-4
 BATCH_SIZE = 16
 NUM_EPOCHS = 10
 NUM_WORKERS = 2
-# BCEWithLogitsLoss - "This loss combines a Sigmoid layer and the BCELoss in one single class. 
-#   This version is more numerically stable than using a plain Sigmoid followed by a BCELoss as, by combining the operations into one layer, 
-#   we take advantage of the log-sum-exp trick for numerical stability." @https://docs.pytorch.org/docs/stable/generated/torch.nn.BCEWithLogitsLoss.html
-LOSS_FN = nn.BCEWithLogitsLoss()
+PREDICTION_THRESHOLD = 0.5
+LOSS_FN = BCEDiceLoss()
 # DEVICE = "cuda" if torch.cuda.is_available() else "cpu" -> If I ever want to learn/use CUDA.
 DEVICE: str = "cpu"
 

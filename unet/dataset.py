@@ -20,25 +20,50 @@ class load(Dataset):
         self.original = original + self.suffix
         self.mask = mask + self.suffix
 
-        self.images = []
-        self.masks = []
+        self.samples = []
         for dataset in self.datasets:
             dataset_path = os.path.join(self.data_dir, dataset)
             original_path = os.path.join(dataset_path, self.original)
             mask_path = os.path.join(dataset_path, self.mask)
 
-            for image in os.listdir(original_path):
-                self.images.append(os.path.join(original_path, image))
-            for mask in os.listdir(mask_path):
-                self.masks.append(os.path.join(mask_path, mask)) 
+            image_names = sorted(os.listdir(original_path))
+            mask_names = sorted(os.listdir(mask_path))
+
+            mask_lookup = {name: name for name in mask_names}
+            mask_stem_lookup = {os.path.splitext(name)[0]: name for name in mask_names}
+            dataset_samples = []
+
+            for image_name in image_names:
+                matched_mask = mask_lookup.get(image_name)
+                if matched_mask is None:
+                    matched_mask = mask_stem_lookup.get(os.path.splitext(image_name)[0])
+
+                if matched_mask is None:
+                    continue
+
+                dataset_samples.append(
+                    (os.path.join(original_path, image_name), os.path.join(mask_path, matched_mask))
+                )
+
+            matched_masks = {os.path.basename(mask_path) for _, mask_path in dataset_samples}
+            skipped_images = len(image_names) - len(dataset_samples)
+            skipped_masks = len(mask_names) - len(matched_masks)
+
+            print(
+                f"[Dataset: {dataset}] images={len(image_names)} masks={len(mask_names)} "
+                f"paired={len(dataset_samples)} skipped_images={skipped_images} skipped_masks={skipped_masks}"
+            )
+
+            self.samples.extend(dataset_samples)
 
     def __len__(self):
-        return len(self.images)
+        return len(self.samples)
     
     def __getitem__(self, index):
-        image = np.array(Image.open(self.images[index]).convert("RGB"))
+        image_path, mask_path = self.samples[index]
+        image = np.array(Image.open(image_path).convert("RGB"))
         # L means grayscale
-        mask = np.array(Image.open(self.masks[index]).convert("L"), dtype=np.float32)
+        mask = np.array(Image.open(mask_path).convert("L"), dtype=np.float32)
         # We are using a sigmoid as the last activation function, which indicates the probability of being
         #   a white/black pixel.
         # Since all the points are white OR black the values will be 0.0 or 255.0 so what we will do

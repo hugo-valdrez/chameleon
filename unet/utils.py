@@ -16,9 +16,12 @@ def save_checkpoint(checkpoint, filename):
     torch.save(checkpoint, filename)
     print("=> Model checkpoint saved with success ✓")
 
-def load_model(checkpoint, model):
+def load_model(checkpoint, model, optimizer=None):
     print("=> Loading model...")
     model.load_state_dict(checkpoint["state_dict"])
+    if optimizer is not None and "optimizer" in checkpoint:
+        optimizer.load_state_dict(checkpoint["optimizer"])
+        print("=> Optimizer state loaded with success ✓")
     print("=> Model loaded with success ✓")
 
 def get_loaders(
@@ -64,7 +67,7 @@ def get_loaders(
 
     return train_loader, val_loader
 
-def get_metrics(loader, model, device: str = "cpu"):
+def get_metrics(loader, model, device: str = "cpu", threshold: float = 0.5):
     # Good explanation: https://stackoverflow.com/questions/60018578/what-does-model-eval-do-in-pytorch
     model.eval()
 
@@ -79,9 +82,9 @@ def get_metrics(loader, model, device: str = "cpu"):
     with torch.no_grad():
         for X, y in loader:
             X = X.to(device)
-            y = y.to(device).unsqueeze(1)
+            y = y.to(device).float().unsqueeze(1)
             preds = torch.sigmoid(model(X))
-            preds = (preds > 0.7).float()
+            preds = (preds > threshold).float()
 
             # Overlap metrics:
             # - Dice Coefficient
@@ -89,8 +92,11 @@ def get_metrics(loader, model, device: str = "cpu"):
             num_correct += (preds == y).sum()
             num_incorrect += (preds != y).sum()
             num_pixels += torch.numel(preds)
-            total_dice_coeff += (2 * (preds * y).sum()) / ((preds + y).sum() + 1e-8)
-            total_IoU += (preds * y).sum() / ((preds == 1.0).sum() + (y == 1.0).sum() + 1e-8)
+            intersection = (preds * y).sum()
+            pred_pos = (preds == 1.0).sum()
+            target_pos = (y == 1.0).sum()
+            total_dice_coeff += (2 * intersection) / (pred_pos + target_pos + 1e-8)
+            total_IoU += intersection / (pred_pos + target_pos - intersection + 1e-8)
 
             # Pixel-level metrics:
             # - Accuracy

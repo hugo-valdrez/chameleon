@@ -22,7 +22,7 @@ from utils import (
 
 def train_fn(loader, model, optimizer, loss_fn):
     loop = tqdm(loader)
-    total_loss = 0
+    total_loss = 0.0
 
     for _, (data, targets) in enumerate(loop):
         data = data.to(device=DEVICE)
@@ -31,7 +31,7 @@ def train_fn(loader, model, optimizer, loss_fn):
         # forward pass
         predictions = model(data)
         loss = loss_fn(predictions, targets)
-        total_loss += loss
+        total_loss += loss.item()
 
         # backward pass
         optimizer.zero_grad()
@@ -97,7 +97,7 @@ def main():
         model_name = f'{MODEL_NAME}_E{model_number}.pth.tar'
         model_path = os.path.join(MODEL_FOLDER, model_name)
         checkpoint = torch.load(model_path)
-        load_model(checkpoint, model)
+        load_model(checkpoint, model, optimizer)
         if "metrics" in checkpoint:
             metrics = checkpoint["metrics"]
             print(f"Loaded {len(metrics)} previous metrics records with success ✓")
@@ -107,7 +107,7 @@ def main():
         average_loss = train_fn(train_loader, model, optimizer, LOSS_FN)
         print(f"Average loss: {average_loss:.4f}")
         
-        epoch_metrics = get_metrics(val_loader, model, device=DEVICE)
+        epoch_metrics = get_metrics(val_loader, model, device=DEVICE, threshold=PREDICTION_THRESHOLD)
         epoch_metrics['average_loss'] = average_loss
         metrics.append(epoch_metrics)
         checkpoint = {

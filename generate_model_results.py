@@ -101,8 +101,6 @@ def analyze_model_metrics(model_name):
         plt.figure(figsize=(10, 6))
         for metric_name, label, marker in plot_info['metrics']:
             values = [m[metric_name] for m in metrics]
-            if metric_name == 'average_loss':
-                values = [v.detach().numpy() for v in values]
             plt.plot(epochs, values, label=label, marker=marker)
         
         plt.title(plot_info['title'])
@@ -114,7 +112,7 @@ def analyze_model_metrics(model_name):
         plt.savefig(os.path.join('model_results', filename), bbox_inches='tight')
         plt.close()
 
-    print(f"\nPlots have been saved in the 'metric_plots' directory")
+    print(f"\nPlots have been saved in the 'model_results' directory")
 
 def main():
     parser = argparse.ArgumentParser(description='Analyze model metrics and generate plots')
