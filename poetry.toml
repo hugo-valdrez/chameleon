@@ -1,0 +1,4 @@
+# Keep the venv inside the repo (.venv/) instead of Poetry's centralized cache.
+# Editors (VS Code/Cursor) auto-detect .venv/, and the project stays self-contained.
+[virtualenvs]
+in-project = true

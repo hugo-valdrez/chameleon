@@ -81,16 +81,21 @@ def get_metrics(loader, model, device: str = "cpu"):
             X = X.to(device)
             y = y.to(device).unsqueeze(1)
             preds = torch.sigmoid(model(X))
-            preds = (preds > 0.7).float()
+            # 0.5 is the standard threshold for sigmoid-based binary segmentation.
+            preds = (preds > 0.5).float()
 
             # Overlap metrics:
-            # - Dice Coefficient
-            # - IoU (Intersection over Union)
+            # - Dice Coefficient = 2 * |A ∩ B| / (|A| + |B|)
+            # - IoU (Intersection over Union) = |A ∩ B| / |A ∪ B|
+            #   |A ∪ B| = |A| + |B| - |A ∩ B|
+            intersection = (preds * y).sum()
+            union = preds.sum() + y.sum() - intersection
+
             num_correct += (preds == y).sum()
             num_incorrect += (preds != y).sum()
             num_pixels += torch.numel(preds)
-            total_dice_coeff += (2 * (preds * y).sum()) / ((preds + y).sum() + 1e-8)
-            total_IoU += (preds * y).sum() / ((preds == 1.0).sum() + (y == 1.0).sum() + 1e-8)
+            total_dice_coeff += (2 * intersection) / (preds.sum() + y.sum() + 1e-8)
+            total_IoU += intersection / (union + 1e-8)
 
             # Pixel-level metrics:
             # - Accuracy

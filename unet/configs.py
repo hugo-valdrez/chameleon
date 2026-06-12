@@ -8,6 +8,7 @@
 
 import torch.nn as nn
 import os
+from losses import BCEDiceLoss
 
 # Model Configuration
 IN_CHANNELS: int = 3
@@ -18,10 +19,13 @@ LEARNING_RATE = 1e-4
 BATCH_SIZE = 16
 NUM_EPOCHS = 10
 NUM_WORKERS = 2
-# BCEWithLogitsLoss - "This loss combines a Sigmoid layer and the BCELoss in one single class. 
-#   This version is more numerically stable than using a plain Sigmoid followed by a BCELoss as, by combining the operations into one layer, 
+# BCEWithLogitsLoss - "This loss combines a Sigmoid layer and the BCELoss in one single class.
+#   This version is more numerically stable than using a plain Sigmoid followed by a BCELoss as, by combining the operations into one layer,
 #   we take advantage of the log-sum-exp trick for numerical stability." @https://docs.pytorch.org/docs/stable/generated/torch.nn.BCEWithLogitsLoss.html
-LOSS_FN = nn.BCEWithLogitsLoss()
+# BCEDiceLoss = BCE + Dice — BCE handles per-pixel classification, Dice directly
+#   optimizes the overlap metric and helps under class imbalance (skin pixels are
+#   typically <50% of the image).
+LOSS_FN = BCEDiceLoss()
 # DEVICE = "cuda" if torch.cuda.is_available() else "cpu" -> If I ever want to learn/use CUDA.
 DEVICE: str = "cpu"
 

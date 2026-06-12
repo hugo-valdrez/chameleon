@@ -31,7 +31,9 @@ def train_fn(loader, model, optimizer, loss_fn):
         # forward pass
         predictions = model(data)
         loss = loss_fn(predictions, targets)
-        total_loss += loss
+        # .item() detaches the value from the autograd graph. Adding the raw tensor
+        # would keep every batch's computation graph alive for the whole epoch.
+        total_loss += loss.item()
 
         # backward pass
         optimizer.zero_grad()
@@ -40,21 +42,23 @@ def train_fn(loader, model, optimizer, loss_fn):
 
         # update tqdm loop
         loop.set_postfix(loss=loss.item())
-    
+
     return total_loss/len(loader)
 
 def main():
+    # ImageNet RGB statistics. Standard normalization for natural images;
+    # zero-mean inputs work better than just /255 even with BatchNorm downstream.
+    IMAGENET_MEAN = [0.485, 0.456, 0.406]
+    IMAGENET_STD = [0.229, 0.224, 0.225]
+
     train_transformations = A.Compose(
         [
             A.Resize(height=IMAGE_HEIGHT, width=IMAGE_WIDTH),
+            # Horizontal flip is realistic for body images (people face either way).
             A.HorizontalFlip(p=0.5),
-            A.VerticalFlip(p=0.1),
-            # Normalizing R G B.
-            A.Normalize(
-                mean=[0.0, 0.0, 0.0],
-                std=[1.0, 1.0, 1.0],
-                max_pixel_value=255.0,
-            ),
+            # Small rotations are more realistic than vertical flips for human skin.
+            A.Rotate(limit=15, p=0.5, border_mode=0),
+            A.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD, max_pixel_value=255.0),
             ToTensorV2(),
         ],
     )
@@ -62,18 +66,19 @@ def main():
     val_transformations = A.Compose(
         [
             A.Resize(height=IMAGE_HEIGHT, width=IMAGE_WIDTH),
-            # Normalizing R G B.
-            A.Normalize(
-                mean=[0.0, 0.0, 0.0],
-                std=[1.0, 1.0, 1.0],
-                max_pixel_value=255.0,
-            ),
+            A.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD, max_pixel_value=255.0),
             ToTensorV2(),
         ],
     )
 
     model = UNet(in_channels=IN_CHANNELS, out_channels=OUT_CHANNELS).to(DEVICE)
     optimizer = optim.Adam(model.parameters(), lr=LEARNING_RATE)
+    # ReduceLROnPlateau halves the LR when validation Dice stops improving.
+    # mode='max' because we want Dice to go UP. Patience=2 → wait 2 stagnant
+    # epochs before reducing. Helps the model settle into a minimum.
+    scheduler = optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer, mode='max', factor=0.5, patience=2
+    )
 
     print('=> Loading data...')
     train_loader, val_loader = get_loaders(
@@ -93,11 +98,13 @@ def main():
     if LOAD_MODEL:
         saved_models = os.listdir(MODEL_FOLDER)
         saved_models.sort()
-        model_number += max(int(model.split('_')[2].split('.')[0].replace('E', '')) for model in saved_models)
+        model_number += max(int(name.split('_')[2].split('.')[0].replace('E', '')) for name in saved_models)
         model_name = f'{MODEL_NAME}_E{model_number}.pth.tar'
         model_path = os.path.join(MODEL_FOLDER, model_name)
         checkpoint = torch.load(model_path)
         load_model(checkpoint, model)
+        if "scheduler" in checkpoint:
+            scheduler.load_state_dict(checkpoint["scheduler"])
         if "metrics" in checkpoint:
             metrics = checkpoint["metrics"]
             print(f"Loaded {len(metrics)} previous metrics records with success ✓")
@@ -110,9 +117,14 @@ def main():
         epoch_metrics = get_metrics(val_loader, model, device=DEVICE)
         epoch_metrics['average_loss'] = average_loss
         metrics.append(epoch_metrics)
+
+        # Step the scheduler on the val Dice. If it plateaus, the LR drops.
+        scheduler.step(epoch_metrics['mean_dice_coeff'])
+
         checkpoint = {
             "state_dict": model.state_dict(),
             "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict(),
             "metrics": metrics
         }
         save_checkpoint(checkpoint, f"{MODEL_PATH}/{MODEL_NAME}_E{epoch}.pth.tar")

@@ -20,6 +20,9 @@ class load(Dataset):
         self.original = original + self.suffix
         self.mask = mask + self.suffix
 
+        # We pair images and masks by filename stem (filename without extension).
+        # os.listdir does NOT guarantee order, so iterating both folders separately
+        # would silently produce mispaired samples — the model would train on noise.
         self.images = []
         self.masks = []
         for dataset in self.datasets:
@@ -27,10 +30,24 @@ class load(Dataset):
             original_path = os.path.join(dataset_path, self.original)
             mask_path = os.path.join(dataset_path, self.mask)
 
-            for image in os.listdir(original_path):
-                self.images.append(os.path.join(original_path, image))
-            for mask in os.listdir(mask_path):
-                self.masks.append(os.path.join(mask_path, mask)) 
+            mask_by_stem = {
+                os.path.splitext(name)[0]: os.path.join(mask_path, name)
+                for name in os.listdir(mask_path)
+            }
+
+            for image_name in sorted(os.listdir(original_path)):
+                stem = os.path.splitext(image_name)[0]
+                if stem not in mask_by_stem:
+                    raise FileNotFoundError(
+                        f"No matching mask for '{image_name}' in dataset '{dataset}' "
+                        f"(looked for stem '{stem}' in {mask_path})"
+                    )
+                self.images.append(os.path.join(original_path, image_name))
+                self.masks.append(mask_by_stem[stem])
+
+        assert len(self.images) == len(self.masks), (
+            f"Pair count mismatch: {len(self.images)} images vs {len(self.masks)} masks"
+        )
 
     def __len__(self):
         return len(self.images)

@@ -86,6 +86,22 @@ class UNet(nn.Module):
         # result
         self.final_conv = nn.Conv2d(in_channels=64, out_channels=out_channels, kernel_size=1)
 
+        # The original U-Net paper specifies He/Kaiming initialization with
+        # std = sqrt(2/N), where N is the number of incoming connections (fan-in).
+        # PyTorch's default Conv2d init is close but uses kaiming_uniform with a=sqrt(5).
+        # This call matches the paper exactly.
+        self._init_weights()
+
+    def _init_weights(self):
+        for m in self.modules():
+            if isinstance(m, (nn.Conv2d, nn.ConvTranspose2d)):
+                nn.init.kaiming_normal_(m.weight, mode='fan_in', nonlinearity='relu')
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+            elif isinstance(m, nn.BatchNorm2d):
+                nn.init.ones_(m.weight)
+                nn.init.zeros_(m.bias)
+
     def forward(self, X):
         down_1, p1 = self.down_convolution_1(X)
         down_2, p2 = self.down_convolution_2(p1)

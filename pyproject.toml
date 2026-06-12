@@ -1,0 +1,25 @@
+[project]
+name = "chameleon"
+version = "0.1.0"
+description = "Skin segmentation U-Net and fingertip detection SSD — learning project."
+authors = [{ name = "hugo v."}]
+readme = "README.md"
+requires-python = ">=3.11,<4.0"
+dependencies = [
+    "torch (>=2.2,<3.0)",
+    "numpy (>=1.26,<2.0)",
+    "pillow (>=10.0,<11.0)",
+    "albumentations (>=1.4,<2.0)",
+    "tqdm (>=4.66,<5.0)",
+    "matplotlib (>=3.8,<4.0)",
+]
+
+[tool.poetry]
+# This is a project, not a publishable library — skip installing it as a package.
+# unet/ and fingertip_detection/ are top-level dirs, not a properly importable
+# `chameleon` package, so Poetry has nothing to install for the project itself.
+package-mode = false
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
