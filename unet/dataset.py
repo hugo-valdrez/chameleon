@@ -11,39 +11,61 @@ from PIL import Image
 from torch.utils.data import Dataset
 import numpy as np
 
-class load(Dataset):
-    def __init__(self, data_dir, datasets, original, mask, transform = None, train = True):
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
+
+
+def _list_images(path):
+    """Filenames in `path` with a recognized image extension. Skips dotfiles
+    (e.g. macOS .DS_Store) and any non-image artifacts that get dropped into
+    data folders by tooling."""
+    return [
+        name for name in os.listdir(path)
+        if not name.startswith(".")
+        and os.path.splitext(name)[1].lower() in IMAGE_EXTENSIONS
+    ]
+
+
+class SkinSegmentationDataset(Dataset):
+    def __init__(self, data_dir, datasets, transform=None, train=True):
         self.data_dir = data_dir
         self.datasets = datasets
         self.transform = transform
-        self.suffix = '_train' if train else '_val'
-        self.original = original + self.suffix
-        self.mask = mask + self.suffix
+        split = "train" if train else "val"
+        original_key = f"original_{split}"
+        masks_key = f"masks_{split}"
 
-        # We pair images and masks by filename stem (filename without extension).
-        # os.listdir does NOT guarantee order, so iterating both folders separately
-        # would silently produce mispaired samples — the model would train on noise.
+        # Pair images and masks by filename stem. os.listdir does NOT guarantee
+        # order so iterating both folders separately would silently mispair.
+        # Iterate the mask side (sparser — visuAAL labels only a subset of
+        # FashionPedia); extras on the image side are skipped.
         self.images = []
         self.masks = []
         for dataset in self.datasets:
-            dataset_path = os.path.join(self.data_dir, dataset)
-            original_path = os.path.join(dataset_path, self.original)
-            mask_path = os.path.join(dataset_path, self.mask)
+            original_path = os.path.join(self.data_dir, dataset[original_key])
+            mask_path = os.path.join(self.data_dir, dataset[masks_key])
 
-            mask_by_stem = {
-                os.path.splitext(name)[0]: os.path.join(mask_path, name)
-                for name in os.listdir(mask_path)
+            image_by_stem = {
+                os.path.splitext(name)[0]: os.path.join(original_path, name)
+                for name in _list_images(original_path)
             }
+            mask_names = sorted(_list_images(mask_path))
 
-            for image_name in sorted(os.listdir(original_path)):
-                stem = os.path.splitext(image_name)[0]
-                if stem not in mask_by_stem:
+            for mask_name in mask_names:
+                stem = os.path.splitext(mask_name)[0]
+                if stem not in image_by_stem:
                     raise FileNotFoundError(
-                        f"No matching mask for '{image_name}' in dataset '{dataset}' "
-                        f"(looked for stem '{stem}' in {mask_path})"
+                        f"No matching image for mask '{mask_name}' in dataset "
+                        f"'{dataset['name']}' (looked for stem '{stem}' in {original_path})"
                     )
-                self.images.append(os.path.join(original_path, image_name))
-                self.masks.append(mask_by_stem[stem])
+                self.images.append(image_by_stem[stem])
+                self.masks.append(os.path.join(mask_path, mask_name))
+
+            # Silent data loss bites hard later — surface drops at construction.
+            dropped = len(image_by_stem) - len(mask_names)
+            print(
+                f"=> {dataset['name']} [{split}]: paired {len(mask_names)} / "
+                f"{len(image_by_stem)} images (dropped {dropped} unlabeled)"
+            )
 
         assert len(self.images) == len(self.masks), (
             f"Pair count mismatch: {len(self.images)} images vs {len(self.masks)} masks"
@@ -51,16 +73,15 @@ class load(Dataset):
 
     def __len__(self):
         return len(self.images)
-    
+
     def __getitem__(self, index):
         image = np.array(Image.open(self.images[index]).convert("RGB"))
-        # L means grayscale
-        mask = np.array(Image.open(self.masks[index]).convert("L"), dtype=np.float32)
-        # We are using a sigmoid as the last activation function, which indicates the probability of being
-        #   a white/black pixel.
-        # Since all the points are white OR black the values will be 0.0 or 255.0 so what we will do
-        #   is change the 255.0 to 1s so it gets normalized.
-        mask[mask == 255.0] = 1.0
+        # Read as uint8 (PIL's native mode='L' dtype) and threshold before the
+        # float cast — JPEG compression introduces intermediate values around
+        # the 0/255 endpoints, and going uint8 → bool → float32 avoids the
+        # uint8 → float32 → bool → float32 round-trip per __getitem__.
+        mask = np.asarray(Image.open(self.masks[index]).convert("L"))
+        mask = (mask >= 128).astype(np.float32)
 
         if self.transform is not None:
             augmentations = self.transform(image=image, mask=mask)

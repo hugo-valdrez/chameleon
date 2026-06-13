@@ -6,7 +6,10 @@ import argparse
 def analyze_model_metrics(model_name):
     model_path = os.path.join('unet/model/', model_name)
     try:
-        checkpoint = torch.load(model_path)
+        # Pin to CPU — this script just reads the metrics list, no GPU needed,
+        # and map_location='cpu' lets a Mac-saved or CUDA-saved checkpoint open
+        # anywhere.
+        checkpoint = torch.load(model_path, map_location='cpu')
     except Exception as e:
         print(f"Error loading model: {e}")
         return

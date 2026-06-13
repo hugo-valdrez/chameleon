@@ -6,19 +6,36 @@
  - https://www.youtube.com/watch?v=oLvmLJkmXuc
 """
 
+import os
+import random
+import re
+import numpy as np
 import torch
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
 from tqdm import tqdm
 import torch.optim as optim
 from model import UNet
-from configs import * 
+from configs import *
 from utils import (
     load_model,
     save_checkpoint,
     get_loaders,
     get_metrics
 )
+
+KEEP_LAST_N_CHECKPOINTS = 3
+
+
+def seed_everything(seed: int) -> None:
+    """Seed every RNG that can affect training so runs are reproducible. Note:
+    full determinism on CUDA also needs torch.backends.cudnn.deterministic and
+    benchmark=False, which can cost perf — skipping that here."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
 def train_fn(loader, model, optimizer, loss_fn):
     loop = tqdm(loader)
@@ -46,6 +63,9 @@ def train_fn(loader, model, optimizer, loss_fn):
     return total_loss/len(loader)
 
 def main():
+    seed_everything(SEED)
+    print(f"=> Device: {DEVICE} (pin_memory={PIN_MEMORY})")
+
     # ImageNet RGB statistics. Standard normalization for natural images;
     # zero-mean inputs work better than just /255 even with BatchNorm downstream.
     IMAGENET_MEAN = [0.485, 0.456, 0.406]
@@ -84,30 +104,37 @@ def main():
     train_loader, val_loader = get_loaders(
         DATA_DIR,
         DATASETS,
-        ORIGINAL_FOLDER,
-        SKIN_MASKS_FOLDER,
         BATCH_SIZE,
         train_transformations,
         val_transformations,
-        NUM_WORKERS
+        NUM_WORKERS,
+        pin_memory=PIN_MEMORY,
     )
     print('=> Data loaded with success ✓')
 
+    os.makedirs(MODEL_PATH, exist_ok=True)
     metrics = []
     model_number = 0
-    if LOAD_MODEL:
-        saved_models = os.listdir(MODEL_FOLDER)
-        saved_models.sort()
-        model_number += max(int(name.split('_')[2].split('.')[0].replace('E', '')) for name in saved_models)
+    # Anchored to MODEL_NAME so a future rename (or a stray file in model/)
+    # doesn't silently misparse via the old positional split.
+    epoch_re = re.compile(rf'^{re.escape(MODEL_NAME)}_E(\d+)\.pth\.tar$')
+    epoch_by_name = {n: int(m.group(1)) for n in os.listdir(MODEL_PATH) if (m := epoch_re.match(n))}
+    if LOAD_MODEL and epoch_by_name:
+        model_number = max(epoch_by_name.values())
         model_name = f'{MODEL_NAME}_E{model_number}.pth.tar'
-        model_path = os.path.join(MODEL_FOLDER, model_name)
-        checkpoint = torch.load(model_path)
+        # map_location ensures a checkpoint saved on one machine (e.g. MPS on
+        # Mac) loads cleanly on another (e.g. CUDA on Windows or CPU fallback).
+        checkpoint = torch.load(os.path.join(MODEL_PATH, model_name), map_location=DEVICE)
         load_model(checkpoint, model)
+        if "optimizer" in checkpoint:
+            optimizer.load_state_dict(checkpoint["optimizer"])
         if "scheduler" in checkpoint:
             scheduler.load_state_dict(checkpoint["scheduler"])
         if "metrics" in checkpoint:
             metrics = checkpoint["metrics"]
             print(f"Loaded {len(metrics)} previous metrics records with success ✓")
+    elif LOAD_MODEL:
+        print(f"=> No checkpoints in {MODEL_PATH}, training from scratch")
     
     for epoch in range(model_number + 1, NUM_EPOCHS + model_number + 1):
         print(f"=> Epoch {epoch}/{NUM_EPOCHS + model_number}")
@@ -128,7 +155,15 @@ def main():
             "metrics": metrics
         }
         save_checkpoint(checkpoint, f"{MODEL_PATH}/{MODEL_NAME}_E{epoch}.pth.tar")
-    
+
+        # Cap disk usage. Each checkpoint is ~3x the model size (params + Adam
+        # moments + scheduler + metrics), so leaving every epoch in place
+        # accumulates GB across resumes.
+        existing = {n: int(m.group(1)) for n in os.listdir(MODEL_PATH) if (m := epoch_re.match(n))}
+        for name, ep in existing.items():
+            if ep <= epoch - KEEP_LAST_N_CHECKPOINTS:
+                os.remove(os.path.join(MODEL_PATH, name))
+
     # Need to develop the metrics plotting here.
 
 if __name__ == "__main__":

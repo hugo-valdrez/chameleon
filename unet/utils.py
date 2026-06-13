@@ -8,7 +8,7 @@
 
 import torch
 import os
-from dataset import load
+from dataset import SkinSegmentationDataset
 from torch.utils.data import DataLoader
 
 def save_checkpoint(checkpoint, filename):
@@ -24,43 +24,39 @@ def load_model(checkpoint, model):
 def get_loaders(
     data_dir,
     datasets,
-    original,
-    mask,
     batch_size,
     train_transform,
     val_transform,
-    num_workers=4
+    num_workers=4,
+    pin_memory=False,
 ):
-    train_ds = load(
+    train_ds = SkinSegmentationDataset(
         data_dir=data_dir,
         datasets=datasets,
-        original=original,
-        mask=mask,
         transform=train_transform,
-        train = True
+        train=True
     )
-
-    train_loader = DataLoader(
-        train_ds,
-        batch_size=batch_size,
-        num_workers=num_workers,
-        shuffle=True
-    )
-
-    val_ds = load(
+    val_ds = SkinSegmentationDataset(
         data_dir=data_dir,
         datasets=datasets,
-        original=original,
-        mask=mask,
-        transform=val_transform
+        transform=val_transform,
+        train=False
     )
 
-    val_loader = DataLoader(
-        val_ds,
+    # persistent_workers keeps the worker pool alive across epochs — avoids
+    # re-running Dataset.__init__ (the 45k-entry stem dict build) every epoch.
+    # Only valid when num_workers > 0; pass False otherwise so PyTorch doesn't
+    # raise.
+    persistent = num_workers > 0
+    common = dict(
         batch_size=batch_size,
         num_workers=num_workers,
-        shuffle=False
+        pin_memory=pin_memory,
+        persistent_workers=persistent,
     )
+
+    train_loader = DataLoader(train_ds, shuffle=True, **common)
+    val_loader = DataLoader(val_ds, shuffle=False, **common)
 
     return train_loader, val_loader
 
